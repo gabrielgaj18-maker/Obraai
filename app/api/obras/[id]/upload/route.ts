@@ -2,8 +2,6 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { NextRequest } from "next/server"
 import { GoogleGenerativeAI } from "@google/generative-ai"
-import path from "path"
-import fs from "fs/promises"
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
 
@@ -34,32 +32,21 @@ export async function POST(
     return Response.json({ error: "Arquivo não enviado" }, { status: 400 })
   }
 
-  // Save file locally
-  const uploadsDir = path.join(process.cwd(), "uploads", id)
-  await fs.mkdir(uploadsDir, { recursive: true })
-
-  const fileName = `${Date.now()}-${file.name.replace(/\s+/g, "_")}`
-  const filePath = path.join(uploadsDir, fileName)
-  const arrayBuffer = await file.arrayBuffer()
-  await fs.writeFile(filePath, Buffer.from(arrayBuffer))
-
-  const fileUrl = `/uploads/${id}/${fileName}`
-
   const doc = await prisma.documentoUpload.create({
     data: {
       obraId: id,
       nomeArquivo: file.name,
-      url: fileUrl,
+      url: file.name,
       tipo: tipo as "PLANTA" | "MEMORIAL" | "OUTRO",
       processado: false,
     },
   })
 
   try {
-    const fileBuffer = await fs.readFile(filePath)
-    const base64 = fileBuffer.toString("base64")
+    const arrayBuffer = await file.arrayBuffer()
+    const base64 = Buffer.from(arrayBuffer).toString("base64")
 
-    let mimeType: string = "application/pdf"
+    let mimeType = "application/pdf"
     if (file.type.includes("jpeg") || file.type.includes("jpg")) {
       mimeType = "image/jpeg"
     } else if (file.type.includes("png")) {
@@ -98,20 +85,13 @@ Se não conseguir extrair quantitativos do documento, retorne um array com itens
 
     const result = await model.generateContent([
       prompt,
-      {
-        inlineData: {
-          mimeType,
-          data: base64,
-        },
-      },
+      { inlineData: { mimeType, data: base64 } },
     ])
 
     const text = result.response.text()
 
     const jsonMatch = text.match(/\[[\s\S]*\]/)
-    if (!jsonMatch) {
-      throw new Error("Resposta da AI não contém JSON válido")
-    }
+    if (!jsonMatch) throw new Error("Resposta da AI não contém JSON válido")
 
     const itens = JSON.parse(jsonMatch[0]) as Array<{
       categoria: string
@@ -156,11 +136,7 @@ Se não conseguir extrair quantitativos do documento, retorne um array com itens
       }),
     ])
 
-    return Response.json({
-      success: true,
-      documento: doc,
-      itensGerados: itens.length,
-    })
+    return Response.json({ success: true, documento: doc, itensGerados: itens.length })
   } catch (err) {
     console.error("AI processing error:", err)
 
@@ -171,7 +147,7 @@ Se não conseguir extrair quantitativos do documento, retorne um array com itens
 
     return Response.json(
       {
-        error: "Erro ao processar documento com AI. O arquivo foi salvo mas não foi possível gerar o orçamento automaticamente.",
+        error: "Erro ao processar documento com AI. Não foi possível gerar o orçamento automaticamente.",
         documento: doc,
       },
       { status: 422 }
