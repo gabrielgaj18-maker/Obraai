@@ -1,13 +1,11 @@
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { NextRequest } from "next/server"
-import Anthropic from "@anthropic-ai/sdk"
+import { GoogleGenerativeAI } from "@google/generative-ai"
 import path from "path"
 import fs from "fs/promises"
 
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY,
-})
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
 
 export async function POST(
   request: NextRequest,
@@ -47,7 +45,6 @@ export async function POST(
 
   const fileUrl = `/uploads/${id}/${fileName}`
 
-  // Save doc record
   const doc = await prisma.documentoUpload.create({
     data: {
       obraId: id,
@@ -58,48 +55,22 @@ export async function POST(
     },
   })
 
-  // Process with Claude AI
   try {
     const fileBuffer = await fs.readFile(filePath)
     const base64 = fileBuffer.toString("base64")
 
-    let mediaType: "application/pdf" | "image/jpeg" | "image/png" | "image/webp" =
-      "application/pdf"
+    let mimeType: string = "application/pdf"
     if (file.type.includes("jpeg") || file.type.includes("jpg")) {
-      mediaType = "image/jpeg"
+      mimeType = "image/jpeg"
     } else if (file.type.includes("png")) {
-      mediaType = "image/png"
+      mimeType = "image/png"
     } else if (file.type.includes("webp")) {
-      mediaType = "image/webp"
+      mimeType = "image/webp"
     }
 
-    const isPdf = mediaType === "application/pdf"
+    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" })
 
-    const messageContent: Anthropic.MessageParam["content"] = []
-
-    if (isPdf) {
-      messageContent.push({
-        type: "document",
-        source: {
-          type: "base64",
-          media_type: "application/pdf",
-          data: base64,
-        },
-      } as Anthropic.DocumentBlockParam)
-    } else {
-      messageContent.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: mediaType,
-          data: base64,
-        },
-      } as Anthropic.ImageBlockParam)
-    }
-
-    messageContent.push({
-      type: "text",
-      text: `Você é um especialista em orçamento de construção civil brasileira com amplo conhecimento na tabela SINAPI.
+    const prompt = `Você é um especialista em orçamento de construção civil brasileira com amplo conhecimento na tabela SINAPI.
 
 Analise este documento (planta arquitetônica ou memorial descritivo) e extraia todos os quantitativos possíveis para orçamento de obra.
 
@@ -123,23 +94,20 @@ Retorne APENAS um array JSON válido, sem nenhum texto adicional antes ou depois
   }
 ]
 
-Se não conseguir extrair quantitativos do documento, retorne um array com itens genéricos baseados no tipo de construção aparente.`,
-    })
+Se não conseguir extrair quantitativos do documento, retorne um array com itens genéricos baseados no tipo de construção aparente.`
 
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: messageContent,
+    const result = await model.generateContent([
+      prompt,
+      {
+        inlineData: {
+          mimeType,
+          data: base64,
         },
-      ],
-    })
+      },
+    ])
 
-    const text = response.content[0].type === "text" ? response.content[0].text : ""
+    const text = result.response.text()
 
-    // Parse JSON response
     const jsonMatch = text.match(/\[[\s\S]*\]/)
     if (!jsonMatch) {
       throw new Error("Resposta da AI não contém JSON válido")
@@ -154,7 +122,6 @@ Se não conseguir extrair quantitativos do documento, retorne um array com itens
       custoTotal: number
     }>
 
-    // Save items to DB
     for (const item of itens) {
       await prisma.itemOrcamento.create({
         data: {
@@ -170,7 +137,6 @@ Se não conseguir extrair quantitativos do documento, retorne um array com itens
       })
     }
 
-    // Recalculate orcamentoTotal
     const aggregate = await prisma.itemOrcamento.aggregate({
       where: { obraId: id },
       _sum: { custoTotal: true },

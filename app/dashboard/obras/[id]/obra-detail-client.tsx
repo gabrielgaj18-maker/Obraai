@@ -42,6 +42,8 @@ import {
   Edit,
   Trash2,
   Loader2,
+  Upload,
+  FileText,
 } from "lucide-react"
 import {
   BarChart,
@@ -121,6 +123,9 @@ const CATEGORIAS = [
 export function ObraDetailClient({ obra: initialObra }: { obra: Obra }) {
   const [obra, setObra] = useState(initialObra)
   const [activeTab, setActiveTab] = useState("orcamento")
+
+  const [uploadingDoc, setUploadingDoc] = useState(false)
+  const [uploadTipo, setUploadTipo] = useState("PLANTA")
 
   const [addItemOpen, setAddItemOpen] = useState(false)
   const [addingItem, setAddingItem] = useState(false)
@@ -267,6 +272,35 @@ export function ObraDetailClient({ obra: initialObra }: { obra: Obra }) {
       }
     } finally {
       setAddingGasto(false)
+    }
+  }
+
+  async function handleUploadDoc(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setUploadingDoc(true)
+    const formData = new FormData()
+    formData.append("file", file)
+    formData.append("tipo", uploadTipo)
+
+    try {
+      const res = await fetch(`/api/obras/${obra.id}/upload`, {
+        method: "POST",
+        body: formData,
+      })
+
+      const data = await res.json()
+
+      if (res.ok) {
+        toast.success(`Documento processado! ${data.itensGerados} itens gerados com AI.`)
+        await refreshObra()
+      } else {
+        toast.error(data.error || "Erro ao processar documento.")
+      }
+    } finally {
+      setUploadingDoc(false)
+      e.target.value = ""
     }
   }
 
@@ -420,6 +454,61 @@ export function ObraDetailClient({ obra: initialObra }: { obra: Obra }) {
 
         {/* Orçamento Tab */}
         <TabsContent value="orcamento" className="space-y-4 mt-4">
+          {/* AI Document Upload */}
+          <Card className="border-dashed">
+            <CardContent className="pt-4 pb-4">
+              <div className="flex items-center justify-between gap-4 flex-wrap">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-primary/10 rounded-lg">
+                    <FileText className="w-5 h-5 text-primary" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium">Gerar orçamento com AI</p>
+                    <p className="text-xs text-muted-foreground">
+                      Envie uma planta ou memorial descritivo — Claude extrai os itens automaticamente
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Select value={uploadTipo} onValueChange={(v) => v && setUploadTipo(v)}>
+                    <SelectTrigger className="w-36 h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="PLANTA">Planta</SelectItem>
+                      <SelectItem value="MEMORIAL">Memorial Desc.</SelectItem>
+                      <SelectItem value="OUTRO">Outro</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <label htmlFor="doc-upload">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="cursor-pointer"
+                      disabled={uploadingDoc}
+                      onClick={() => document.getElementById("doc-upload")?.click()}
+                    >
+                      {uploadingDoc ? (
+                        <Loader2 className="w-4 h-4 animate-spin mr-1" />
+                      ) : (
+                        <Upload className="w-4 h-4 mr-1" />
+                      )}
+                      {uploadingDoc ? "Processando..." : "Enviar documento"}
+                    </Button>
+                  </label>
+                  <input
+                    id="doc-upload"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    className="hidden"
+                    onChange={handleUploadDoc}
+                    disabled={uploadingDoc}
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
           <div className="flex justify-between items-center">
             <h2 className="text-lg font-semibold">Itens de Orçamento</h2>
             <Button
